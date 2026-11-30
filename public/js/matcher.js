@@ -32,6 +32,7 @@
   function normalizeText(text) {
     if (!text) return '';
     var s = String(text).toLowerCase();
+    if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     s = transliterate(s);
     s = s.replace(/[^a-z0-9\s\-]/g, ' '); // strip punctuation, keep hyphens
     s = s.replace(/-+/g, ' ');
@@ -61,7 +62,7 @@
     var tokens = s.split(' ').filter(Boolean);
     if (tokens.length <= 1) return s;
     var filtered = tokens.filter(function (t) {
-      return t !== 'ka' && t !== 'ki' && t !== 'ke' && t !== 'ko' && t !== 'wala' && t !== 'wali' && t !== 'wale';
+      return t !== 'ka' && t !== 'ki' && t !== 'key' && t !== 'ke' && t !== 'ko' && t !== 'wala' && t !== 'wali' && t !== 'wale';
     });
     return filtered.length ? filtered.join(' ') : s;
   }
@@ -75,11 +76,16 @@
       .replace(/sh/g, 's');
   }
 
+  function hasWholePhrase(haystack, needle) {
+    if (!haystack || !needle) return false;
+    return (' ' + haystack + ' ').indexOf(' ' + needle + ' ') !== -1;
+  }
+
   function scoreRaw(q, c) {
     if (!q || !c) return 0;
     if (q === c) return 1;
-    if (c.indexOf(q) !== -1) return 0.95; // query fully inside alias
-    if (q.indexOf(c) !== -1) return 0.9;  // alias fully inside query
+    if (hasWholePhrase(c, q)) return 0.95; // query matches whole phrase inside alias
+    if (hasWholePhrase(q, c)) return 0.9;  // alias matches whole phrase inside query
     var qt = q.split(' '), ct = c.split(' ');
     var total = 0;
     for (var i = 0; i < qt.length; i++) {
@@ -88,8 +94,8 @@
         var d = levenshtein(qt[i], ct[j]);
         var maxLen = Math.max(qt[i].length, ct[j].length);
         var s = maxLen ? 1 - d / maxLen : 0;
-        // Hard gate: token distance > 2 is not a match for that token.
-        if (d <= 2 && s > best) best = s;
+        var allowed = (d === 0) || (maxLen >= 4 && d <= 2) || (maxLen === 3 && d === 1);
+        if (allowed && s > best) best = s;
       }
       total += best;
     }

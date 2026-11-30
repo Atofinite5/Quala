@@ -4,7 +4,7 @@
   'use strict';
 
   var HINDI_NUMBERS = {
-    ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, chah: 6,
+    ek: 1, do: 2, du: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, chah: 6,
     saat: 7, aath: 8, nau: 9, das: 10, gyarah: 11, gyarha: 11, barah: 12, terah: 13,
     chaudah: 14, pandrah: 15, solah: 16, satrah: 17, atharah: 18, atharha: 18,
     unnees: 19, bees: 20, tees: 30, chalees: 40, chaalees: 40, pachaas: 50,
@@ -35,7 +35,9 @@
   }
 
   function cleanText(text) {
-    return devaDigits(String(text || '').toLowerCase())
+    var s = String(text || '').toLowerCase();
+    if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return devaDigits(s)
       .replace(/([^0-9]|^)\./g, '$1 ')
       .replace(/\.([^0-9]|$)/g, ' $1')
       .replace(/[?!,;:]/g, ' ')
@@ -159,9 +161,31 @@
 
   function splitSegments(text) {
     // Split BEFORE cleaning: cleanText strips commas, so split on the raw
-    // (lowercased) text first, then let parseSegment clean each piece.
-    var raw = devaDigits(String(text || '').toLowerCase());
-    return raw.split(/\s+aur\s+|\s+and\s+|,/).map(function (s) { return s.trim(); }).filter(Boolean);
+    // (lowercased) text first, then merge orphan number/unit/connector chunks.
+    var s = String(text || '').toLowerCase();
+    if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    var raw = devaDigits(s);
+    var parts = raw
+      .split(/\s+aur\s+|\s+and\s+|\s+or\s+(?=\d|ek|do|du|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|one|two|three|four|five|six|seven|eight|nine|ten)|,/)
+      .map(function (p) { return p.trim(); })
+      .filter(Boolean);
+    var merged = [];
+    for (var i = 0; i < parts.length; i++) {
+      var ct = cleanText(parts[i]);
+      var toks = ct.split(' ').filter(Boolean);
+      var onlyMeta = toks.length > 0 && toks.every(function (tk) {
+        return isNumberToken(tk) || (tk in UNITS) || tk === 'ki' || tk === 'key' || tk === 'ka' || tk === 'ke' || tk === 'ko';
+      });
+      if (onlyMeta && i + 1 < parts.length) {
+        parts[i + 1] = parts[i] + ' ' + parts[i + 1];
+      } else if (merged.length > 0 && /^(ki|key|ka|ke|ko)\b/.test(ct)) {
+        // Postposition chunks like "key dal" or "ka tel" belong to the preceding noun.
+        merged[merged.length - 1] = merged[merged.length - 1] + ' ' + parts[i];
+      } else {
+        merged.push(parts[i]);
+      }
+    }
+    return merged;
   }
 
   // Command detection. Returns an intent object; type 'add' is the default.

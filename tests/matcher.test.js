@@ -100,3 +100,23 @@ test('matchProduct: Hinglish connectors & spelling variants (tuvar ki daal, sars
   assert.equal(M.matchProduct('chai ki patti', catalogue)[0].item.id, 'CHAI');
   assert.equal(M.matchProduct('chini', catalogue)[0].item.id, 'CHEENI');
 });
+
+test('matcher QA regression: garbled "ekkil og túrk í dal" does NOT false-match Nails or Salt', () => {
+  const c = M.matchProduct('ekkil og túrk í dal', catalogue);
+  const nails = c.find((x) => x.item.id === 'NAILS');
+  assert.ok(!nails || nails.score < 0.4, 'substring "kil" inside "ekkil" must not match Nails');
+  const namak = c.find((x) => x.item.id === 'NAMAK');
+  assert.ok(!namak || namak.score < 0.4, 'unrelated Namak must not clear match threshold');
+});
+
+test('matcher QA regression: tuver key dal & m-seal resolve cleanly without ambiguity', () => {
+  const dal = M.matchProduct('tuver key dal', catalogue);
+  assert.equal(dal[0].item.id, 'DAL');
+  assert.ok(dal[0].score >= 0.65);
+  assert.equal(M.isAmbiguous(dal), false);
+
+  const mseal = M.matchProduct('m-seal', catalogue);
+  assert.equal(mseal[0].item.id, 'MSEAL');
+  assert.ok(mseal[0].score >= 0.9);
+  assert.equal(M.isAmbiguous(mseal), false);
+});

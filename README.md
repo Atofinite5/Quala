@@ -23,6 +23,15 @@ docker compose up --build
 
 Then open **http://localhost:3000 in Chrome** and allow microphone access. No `.env` file and no API key is needed — the full flow works with zero keys. No mic? Click the **Demo phrases** at the bottom of the page; they drive the same voice code path.
 
+To create a public Cloudflare Quick Tunnel link, run:
+
+```bash
+docker compose up --build -d
+docker compose logs -f cloudflare-tunnel
+```
+
+Open the `https://....trycloudflare.com` URL printed in the tunnel logs. Quick Tunnel links are temporary and can change when the tunnel container restarts.
+
 Without Docker:
 
 ```bash

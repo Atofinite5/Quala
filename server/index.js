@@ -196,7 +196,16 @@ app.get('/api/qr', async (req, res) => {
 
 // Optional server STT proxy (Groq Whisper dual-model primary; OpenAI / Sarvam fallbacks).
 const MAX_STT_BYTES = 10 * 1024 * 1024;
-const WHISPER_PROMPT = 'Asian Paint Apex, Tractor Emulsion, Berger, M-Seal, Fevikwik, PVC pipe, wire, switch, chawal, dal, atta, cheeni, dabba, kilo, packet, meter, nag, bora, patti, ek, do, teen, paanch, hatao, kar do, bill bana do, cash mila, UPI mila.';
+const WHISPER_PROMPT = 'Hinglish shop bill items: ek kilo tuvar ki dal, do kilo chawal, atta, cheeni, sarso ka tel, namak, chai patti, M-Seal, Fevikwik, Asian Paint Apex, Tractor Emulsion, wire, switch, brush, tape, dabba, packet, meter, nag, hatao, kar do, bill bana do.';
+const STT_HALLUCINATIONS = /^(thank you( very much)?( for watching)?|thanks( for watching)?|subtitles? by .*|amara\.org|transcribed by .*|you|\.+|-+)$/i;
+
+function cleanTranscript(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const stripped = s.replace(/[.!?,।]+$/g, '').trim();
+  if (!stripped || STT_HALLUCINATIONS.test(stripped)) return '';
+  return s;
+}
 function audioMeta(contentType) {
   const ct = String(contentType || '').split(';')[0].trim().toLowerCase();
   if (ct === 'audio/wav' || ct === 'audio/wave' || ct === 'audio/x-wav') return { mime: 'audio/wav', filename: 'speech.wav' };
@@ -215,7 +224,10 @@ async function transcribeWithGroq(audio, meta, lang, requestedModel) {
     const form = new FormData();
     form.append('file', new Blob([audio], { type: meta.mime }), meta.filename);
     form.append('model', model);
-    form.append('language', lang);
+    // Let Whisper auto-detect Hinglish when hi-IN is selected; forcing language='hi'
+    // with Latin-script prompts causes comma-fragmented phonetic guesses.
+    if (lang === 'en') form.append('language', 'en');
+    form.append('temperature', '0');
     form.append('prompt', WHISPER_PROMPT);
     const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
       method: 'POST',
@@ -224,7 +236,7 @@ async function transcribeWithGroq(audio, meta, lang, requestedModel) {
     });
     if (r.ok) {
       const j = await r.json();
-      return { ok: true, text: j.text || '', model, provider: 'groq-whisper' };
+      return { ok: true, text: cleanTranscript(j.text), model, provider: 'groq-whisper' };
     }
     lastStatus = r.status;
     if (r.status !== 429 && r.status < 500) break;
@@ -272,7 +284,7 @@ app.post('/api/stt', async (req, res) => {
         });
         if (!r.ok) return res.status(502).json({ error: 'Whisper API error (' + r.status + ')' });
         const j = await r.json();
-        return res.json({ text: j.text || '', provider: 'whisper', model: WHISPER_MODEL });
+        return res.json({ text: cleanTranscript(j.text), provider: 'whisper', model: WHISPER_MODEL });
       }
       const form = new FormData();
       form.append('file', new Blob([audio], { type: meta.mime }), meta.filename);
@@ -283,7 +295,7 @@ app.post('/api/stt', async (req, res) => {
       });
       if (!r.ok) return res.status(502).json({ error: 'server STT upstream error (' + r.status + ')' });
       const j = await r.json();
-      return res.json({ text: j.transcript || j.text || '', provider: 'sarvam' });
+      return res.json({ text: cleanTranscript(j.transcript || j.text), provider: 'sarvam' });
     } catch (e) {
       return res.status(502).json({ error: 'server STT failed' });
     }

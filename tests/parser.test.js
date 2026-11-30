@@ -161,3 +161,25 @@ test('parser + matcher: bhaiyya tuvar ki daal do kilo de do', () => {
   assert.equal(r.segments[0].productText, 'tuvar ki daal');
   assert.equal(M.matchProduct(r.segments[0].productText, catalogue)[0].item.id, 'DAL');
 });
+
+test('parser + matcher QA regression: Whisper comma-fragmented "ek, kilo, tuver, key, dal, or do, packet, M-Seal."', () => {
+  const r = P.parseUtterance('ek, kilo, tuver, key, dal, or do, packet, M-Seal.');
+  assert.equal(r.type, 'add');
+  assert.equal(r.segments.length, 2);
+  assert.equal(r.segments[0].qty, 1);
+  assert.equal(r.segments[0].unit, 'kilo');
+  assert.equal(M.matchProduct(r.segments[0].productText, catalogue)[0].item.id, 'DAL');
+  assert.equal(r.segments[1].qty, 2);
+  assert.equal(r.segments[1].unit, 'packet');
+  assert.equal(M.matchProduct(r.segments[1].productText, catalogue)[0].item.id, 'MSEAL');
+});
+
+test('parser + matcher QA regression: "Ek kilo tuvar ki dal, or du packet M-Seal."', () => {
+  const r = P.parseUtterance('Ek kilo tuvar ki dal, or du packet M-Seal.');
+  assert.equal(r.type, 'add');
+  assert.equal(r.segments.length, 2);
+  assert.equal(r.segments[0].qty, 1);
+  assert.equal(M.matchProduct(r.segments[0].productText, catalogue)[0].item.id, 'DAL');
+  assert.equal(r.segments[1].qty, 2);
+  assert.equal(M.matchProduct(r.segments[1].productText, catalogue)[0].item.id, 'MSEAL');
+});

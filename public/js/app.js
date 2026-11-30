@@ -300,6 +300,14 @@
         card.addEventListener('click', function () { resolveAmbiguity(i); });
         td.appendChild(card);
       });
+      var cancelBtn = el('button', 'suggest-card', 'Cancel (chhodo)');
+      cancelBtn.addEventListener('click', function () {
+        state.pendingAmbiguity = null;
+        state.pendingSegments = [];
+        say('Theek hai, chhod diya.');
+        renderBill();
+      });
+      td.appendChild(cancelBtn);
       tr2.appendChild(td);
       tbody.appendChild(tr2);
     }
@@ -590,9 +598,19 @@
   }
 
   // ---------- Ambiguity ----------
+  function plausibleAmbiguous(candidates) {
+    if (!candidates || candidates.length < 2) return [];
+    var topScore = candidates[0].score;
+    return candidates.filter(function (c) {
+      return c.score >= 0.55 && (topScore - c.score) <= 0.15;
+    }).slice(0, 3);
+  }
+
   function startAmbiguity(segment, candidates) {
-    state.pendingAmbiguity = { segment: segment, candidates: candidates };
-    var names = candidates.slice(0, 2).map(function (c) { return c.item.name; }).join(' ya ');
+    var plausible = plausibleAmbiguous(candidates);
+    var shown = plausible.length >= 2 ? plausible : candidates.slice(0, 2);
+    state.pendingAmbiguity = { segment: segment, candidates: shown };
+    var names = shown.slice(0, 2).map(function (c) { return c.item.name; }).join(' ya ');
     say(names + '? Ek ya do boliye.');
     renderBill();
   }
@@ -641,14 +659,18 @@
 
   function tryAddSegment(segment, quietOnMiss) {
     var candidates = M.matchProduct(segment.productText, state.catalogue);
-    if (!candidates.length || candidates[0].score < 0.4) {
+    var plausible = plausibleAmbiguous(candidates);
+    if (M.isAmbiguous(candidates) && plausible.length >= 2) {
+      startAmbiguity(segment, plausible);
+      return true;
+    }
+    if (!candidates.length || candidates[0].score < 0.65) {
       if (!quietOnMiss) {
         say(segment.productText + ' nahi mila. Type kar dijiye.');
         state.failCount++;
       }
       return false;
     }
-    if (M.isAmbiguous(candidates)) { startAmbiguity(segment, candidates); return true; }
     finishAdd(segment, candidates[0].item);
     return true;
   }
@@ -758,7 +780,7 @@
       var seg = state.pendingSegments.shift();
       if (rawText != null) {
         var cand = M.matchProduct(seg.productText, state.catalogue);
-        var hasMatch = cand.length && cand[0].score >= 0.4;
+        var hasMatch = cand.length && cand[0].score >= 0.65;
         var gate = P.noiseGate(rawText, confidence, hasMatch || P.hasSignal(rawText));
         if (gate.drop) {
           if (!quietOnMiss) {
@@ -789,7 +811,7 @@
 
     var intent = P.parseUtterance(text);
 
-    // Pending ambiguity: only choices (or cancel) are accepted here.
+    // Pending ambiguity: choices, cancel words, or cancel-all are accepted here.
     if (state.pendingAmbiguity) {
       if (intent.type === 'choice') { resolveAmbiguity(intent.choice - 1); return; }
       if (intent.type === 'choice-word') {
@@ -797,8 +819,15 @@
         say('Woh option nahi hai. Ek, do ya teen boliye.');
         return;
       }
+      if (intent.type === 'confirm-no' || /\b(cancel|chhodo|chhod do|rehne do|hato|mat jodo)\b/i.test(text)) {
+        state.pendingAmbiguity = null;
+        state.pendingSegments = [];
+        say('Theek hai, chhod diya.');
+        renderBill();
+        return;
+      }
       if (intent.type === 'cancel-all') { state.pendingAmbiguity = null; state.pendingSegments = []; state.pendingConfirm = { kind: 'cancel-all' }; say('Sab cancel kar doon? Pakka? Haan boliye.'); renderBill(); return; }
-      say('Pehle ek, do ya teen boliye.');
+      say('Pehle ek, do ya teen boliye — ya cancel boliye.');
       return;
     }
 
@@ -892,7 +921,7 @@
       }
       case 'price-query': {
         var c4 = M.matchProduct(intent.productText, state.catalogue);
-        if (!c4.length || c4[0].score < 0.4) { say(intent.productText + ' nahi mila.'); return; }
+        if (!c4.length || c4[0].score < 0.65) { say(intent.productText + ' nahi mila.'); return; }
         var it = c4[0].item;
         say(it.name + ' ' + B.formatPaise(it.rate_paise) + ' ka hai.');
         return;
@@ -1347,6 +1376,12 @@
       .catch(function () { say('Slack send fail ho gaya.'); });
   }
   function micError(code) {
+    if (code === 'no-speech') {
+      flashNotice('Awaaz nahi aayi — phir se boliye.', true);
+      state.listening = false;
+      updateMicBtn();
+      return;
+    }
     var msg = {
       'unsupported': 'Is browser mein voice nahi chalti. Chrome use kijiye.',
       'mic-denied': 'Mic ki permission nahi mili. Browser ke address bar se mic allow kijiye.',

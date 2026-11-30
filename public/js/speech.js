@@ -194,6 +194,7 @@
       var AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
         var ctx = new AudioCtx();
+        if (ctx.state === 'suspended' && ctx.resume) ctx.resume().catch(function () {});
         var source = ctx.createMediaStreamSource(stream);
         var analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
@@ -201,13 +202,14 @@
         var processor = ctx.createScriptProcessor(4096, 1, 1);
         var nativeRate = ctx.sampleRate;
         self.audioCtx = ctx;
+        self.nativeRate = nativeRate;
         self.analyser = analyser;
         self.processor = processor;
         self.pcmChunks = [];
         processor.onaudioprocess = function (ev) {
           if (!self.listening) return;
           var input = ev.inputBuffer.getChannelData(0);
-          self.pcmChunks.push(resamplePcm(new Float32Array(input), nativeRate, TARGET_SAMPLE_RATE));
+          self.pcmChunks.push(new Float32Array(input));
         };
         source.connect(analyser);
         analyser.connect(processor);
@@ -257,7 +259,15 @@
         var merged = new Float32Array(total);
         var off = 0;
         for (var i = 0; i < chunks.length; i++) { merged.set(chunks[i], off); off += chunks[i].length; }
-        var wavBlob = new Blob([encodeWavBytes(merged, TARGET_SAMPLE_RATE)], { type: 'audio/wav' });
+        var resampled = resamplePcm(merged, this.nativeRate || TARGET_SAMPLE_RATE, TARGET_SAMPLE_RATE);
+        var sumSq = 0;
+        for (var j = 0; j < resampled.length; j++) sumSq += resampled[j] * resampled[j];
+        var rms = resampled.length ? Math.sqrt(sumSq / resampled.length) : 0;
+        if (resampled.length < 4000 || rms < 0.004) {
+          if (typeof this.onError === 'function') this.onError('no-speech');
+          return;
+        }
+        var wavBlob = new Blob([encodeWavBytes(resampled, TARGET_SAMPLE_RATE)], { type: 'audio/wav' });
         this._uploadBlob(wavBlob);
       }
       return;

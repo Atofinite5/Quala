@@ -6,3 +6,4 @@ data/google-tokens.json
 data/slack-tokens.json
 *.log
 .DS_Store
+.vercel
