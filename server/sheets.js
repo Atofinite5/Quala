@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
+const DATA_DIR = process.env.VERCEL ? '/tmp/quala-data' : path.join(__dirname, '..', 'data');
 const TOKEN_PATH = path.join(DATA_DIR, 'google-tokens.json');
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -41,11 +41,18 @@ function clearTokens() {
   } catch (e) { /* ignore */ }
 }
 
-function getConfig() {
+function requestOrigin(req) {
+  if (!req || !req.headers) return 'http://localhost:' + (process.env.PORT || '3000');
+  const host = req.headers['x-forwarded-host'] || req.headers.host || ('localhost:' + (process.env.PORT || '3000'));
+  const proto = req.headers['x-forwarded-proto'] || (String(host).startsWith('localhost') ? 'http' : 'https');
+  return proto + '://' + host;
+}
+
+function getConfig(req) {
   return {
     clientId: process.env.GOOGLE_CLIENT_ID || '',
     clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
-    redirectUri: process.env.GOOGLE_REDIRECT_URI || ('http://localhost:' + (process.env.PORT || '3000') + '/api/auth/google/callback'),
+    redirectUri: process.env.GOOGLE_REDIRECT_URI || (requestOrigin(req) + '/api/auth/google/callback'),
     defaultSpreadsheetId: process.env.GOOGLE_SPREADSHEET_ID || '',
   };
 }
@@ -55,8 +62,8 @@ function isConfigured() {
   return Boolean(cfg.clientId && cfg.clientSecret);
 }
 
-function createAuthUrl(stateToken) {
-  const cfg = getConfig();
+function createAuthUrl(stateToken, req) {
+  const cfg = getConfig(req);
   if (!cfg.clientId || !cfg.clientSecret) {
     throw new Error('GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not set');
   }
@@ -72,8 +79,8 @@ function createAuthUrl(stateToken) {
   return GOOGLE_AUTH_URL + '?' + params.toString();
 }
 
-async function exchangeCode(code) {
-  const cfg = getConfig();
+async function exchangeCode(code, req) {
+  const cfg = getConfig(req);
   const body = new URLSearchParams({
     code,
     client_id: cfg.clientId,
@@ -257,8 +264,8 @@ async function syncGrid({ shopName, sheetTitle, headers, rows, headerBg, headerB
   return { ok: true, spreadsheetId, spreadsheetUrl };
 }
 
-function getStatus() {
-  const cfg = getConfig();
+function getStatus(req) {
+  const cfg = getConfig(req);
   const tokens = readTokens();
   const connected = Boolean(tokens && (tokens.refresh_token || tokens.access_token));
   const spreadsheetId = (tokens && tokens.spreadsheetId) || cfg.defaultSpreadsheetId || null;

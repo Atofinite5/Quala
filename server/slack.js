@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
+const DATA_DIR = process.env.VERCEL ? '/tmp/quala-data' : path.join(__dirname, '..', 'data');
 const TOKEN_PATH = path.join(DATA_DIR, 'slack-tokens.json');
 const SLACK_AUTH_URL = 'https://slack.com/oauth/v2/authorize';
 const SLACK_TOKEN_URL = 'https://slack.com/api/oauth.v2.access';
@@ -34,11 +34,18 @@ function clearTokens() {
   } catch (e) { /* ignore */ }
 }
 
-function getConfig() {
+function requestOrigin(req) {
+  if (!req || !req.headers) return 'http://localhost:' + (process.env.PORT || '3000');
+  const host = req.headers['x-forwarded-host'] || req.headers.host || ('localhost:' + (process.env.PORT || '3000'));
+  const proto = req.headers['x-forwarded-proto'] || (String(host).startsWith('localhost') ? 'http' : 'https');
+  return proto + '://' + host;
+}
+
+function getConfig(req) {
   return {
     clientId: process.env.SLACK_CLIENT_ID || '',
     clientSecret: process.env.SLACK_CLIENT_SECRET || '',
-    redirectUri: process.env.SLACK_REDIRECT_URI || ('http://localhost:' + (process.env.PORT || '3000') + '/api/auth/slack/callback'),
+    redirectUri: process.env.SLACK_REDIRECT_URI || (requestOrigin(req) + '/api/auth/slack/callback'),
     defaultWebhook: process.env.SLACK_WEBHOOK_URL || '',
   };
 }
@@ -48,8 +55,8 @@ function isConfigured() {
   return Boolean(cfg.clientId && cfg.clientSecret);
 }
 
-function createAuthUrl(stateToken) {
-  const cfg = getConfig();
+function createAuthUrl(stateToken, req) {
+  const cfg = getConfig(req);
   if (!cfg.clientId || !cfg.clientSecret) {
     throw new Error('SLACK_CLIENT_ID / SLACK_CLIENT_SECRET not set');
   }
@@ -62,8 +69,8 @@ function createAuthUrl(stateToken) {
   return SLACK_AUTH_URL + '?' + params.toString();
 }
 
-async function exchangeCode(code) {
-  const cfg = getConfig();
+async function exchangeCode(code, req) {
+  const cfg = getConfig(req);
   const body = new URLSearchParams({
     code,
     client_id: cfg.clientId,
@@ -119,8 +126,8 @@ async function sendMessage({ text, channel }) {
   throw new Error('Slack not connected');
 }
 
-function getStatus() {
-  const cfg = getConfig();
+function getStatus(req) {
+  const cfg = getConfig(req);
   const tokens = readTokens() || {};
   const connected = Boolean(tokens.access_token || tokens.webhook_url || cfg.defaultWebhook);
   return {

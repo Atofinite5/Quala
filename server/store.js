@@ -4,8 +4,9 @@
 const fs = require('fs');
 const path = require('path');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const SEED_PATH = path.join(DATA_DIR, 'catalogue.json');
+const SEED_DIR = path.join(__dirname, '..', 'data');
+const DATA_DIR = process.env.VERCEL ? '/tmp/quala-data' : SEED_DIR;
+const SEED_PATH = path.join(SEED_DIR, 'catalogue.json');
 const OVERRIDE_PATH = path.join(DATA_DIR, 'catalogue.override.json');
 const BILLS_PATH = path.join(DATA_DIR, 'bills.json');
 

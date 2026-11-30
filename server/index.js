@@ -314,7 +314,27 @@ app.post('/api/rohan', async (req, res) => {
 });
 
 // ---------- Google Sheets OAuth 2.0 & Live Excel Grid Sync ----------
-const pendingOAuthStates = new Map();
+function oauthStateKey() {
+  return process.env.OAUTH_STATE_SECRET || process.env.GOOGLE_CLIENT_SECRET || process.env.SLACK_CLIENT_SECRET || 'quala-dev-state';
+}
+function issueOAuthState() {
+  const payload = Buffer.from(JSON.stringify({ n: crypto.randomBytes(8).toString('hex'), exp: Date.now() + 10 * 60 * 1000 })).toString('base64url');
+  const sig = crypto.createHmac('sha256', oauthStateKey()).update(payload).digest('base64url');
+  return payload + '.' + sig;
+}
+function verifyOAuthState(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) return false;
+  const expected = crypto.createHmac('sha256', oauthStateKey()).update(parts[0]).digest('base64url');
+  if (parts[1].length !== expected.length) return false;
+  if (!crypto.timingSafeEqual(Buffer.from(parts[1]), Buffer.from(expected))) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    return parsed && typeof parsed.exp === 'number' && Date.now() <= parsed.exp;
+  } catch (e) {
+    return false;
+  }
+}
 function saveEnvVar(key, val) {
   const envPath = path.join(__dirname, '..', '.env');
   let lines = [];
@@ -333,7 +353,7 @@ function saveEnvVar(key, val) {
 }
 
 app.get('/api/sheets/status', (req, res) => {
-  res.json(sheets.getStatus());
+  res.json(sheets.getStatus(req));
 });
 
 app.post('/api/auth/google/config', (req, res) => {
@@ -346,31 +366,24 @@ app.post('/api/auth/google/config', (req, res) => {
   saveEnvVar('GOOGLE_CLIENT_ID', clientId);
   saveEnvVar('GOOGLE_CLIENT_SECRET', clientSecret);
   if (body.redirectUri) saveEnvVar('GOOGLE_REDIRECT_URI', String(body.redirectUri).trim());
-  res.json({ ok: true, status: sheets.getStatus() });
+  res.json({ ok: true, status: sheets.getStatus(req) });
 });
 
 app.get('/api/auth/google', (req, res) => {
   if (!sheets.isConfigured()) {
     return res.status(400).send('<h3>Google OAuth not configured</h3><p>Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Settings or .env.</p>');
   }
-  const stateToken = crypto.randomBytes(16).toString('hex');
-  pendingOAuthStates.set(stateToken, Date.now() + 10 * 60 * 1000);
-  for (const [k, exp] of pendingOAuthStates.entries()) {
-    if (Date.now() > exp) pendingOAuthStates.delete(k);
-  }
-  res.redirect(sheets.createAuthUrl(stateToken));
+  res.redirect(sheets.createAuthUrl(issueOAuthState(), req));
 });
 
 app.get('/api/auth/google/callback', async (req, res) => {
   const code = String(req.query.code || '');
   const stateToken = String(req.query.state || '');
-  const exp = pendingOAuthStates.get(stateToken);
-  pendingOAuthStates.delete(stateToken);
-  if (!code || !exp || Date.now() > exp) {
+  if (!code || !verifyOAuthState(stateToken)) {
     return res.status(400).send('<h3>Invalid or expired OAuth state</h3><script>setTimeout(()=>window.close(),1500)</script>');
   }
   try {
-    const saved = await sheets.exchangeCode(code);
+    const saved = await sheets.exchangeCode(code, req);
     res.send(`<!DOCTYPE html><html><body style="font-family:system-ui;padding:24px;text-align:center">
       <h2>✅ Google Sheets Connected</h2>
       <p>${saved.email ? saved.email : 'Authorized successfully'}</p>
@@ -439,8 +452,8 @@ app.post('/api/export-grid', (req, res) => {
 // ---------- Slack OAuth 2.0 / Webhook & Combined MCP Status ----------
 app.get('/api/integrations/status', (req, res) => {
   res.json({
-    googleSheets: sheets.getStatus(),
-    slack: slack.getStatus(),
+    googleSheets: sheets.getStatus(req),
+    slack: slack.getStatus(req),
   });
 });
 
@@ -454,28 +467,24 @@ app.post('/api/auth/slack/config', (req, res) => {
   saveEnvVar('SLACK_CLIENT_ID', clientId);
   saveEnvVar('SLACK_CLIENT_SECRET', clientSecret);
   if (body.redirectUri) saveEnvVar('SLACK_REDIRECT_URI', String(body.redirectUri).trim());
-  res.json({ ok: true, status: slack.getStatus() });
+  res.json({ ok: true, status: slack.getStatus(req) });
 });
 
 app.get('/api/auth/slack', (req, res) => {
   if (!slack.isConfigured()) {
     return res.status(400).send('<h3>Slack OAuth not configured</h3><p>Set SLACK_CLIENT_ID and SLACK_CLIENT_SECRET in Slack Setup or .env.</p>');
   }
-  const stateToken = crypto.randomBytes(16).toString('hex');
-  pendingOAuthStates.set(stateToken, Date.now() + 10 * 60 * 1000);
-  res.redirect(slack.createAuthUrl(stateToken));
+  res.redirect(slack.createAuthUrl(issueOAuthState(), req));
 });
 
 app.get('/api/auth/slack/callback', async (req, res) => {
   const code = String(req.query.code || '');
   const stateToken = String(req.query.state || '');
-  const exp = pendingOAuthStates.get(stateToken);
-  pendingOAuthStates.delete(stateToken);
-  if (!code || !exp || Date.now() > exp) {
+  if (!code || !verifyOAuthState(stateToken)) {
     return res.status(400).send('<h3>Invalid or expired Slack OAuth state</h3><script>setTimeout(()=>window.close(),1500)</script>');
   }
   try {
-    const saved = await slack.exchangeCode(code);
+    const saved = await slack.exchangeCode(code, req);
     res.send(`<!DOCTYPE html><html><body style="font-family:system-ui;padding:24px;text-align:center">
       <h2>Slack Connected</h2>
       <p>${saved.team_name || 'Authorized successfully'}</p>
@@ -527,6 +536,10 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log('Bolo Bill listening on http://localhost:' + PORT + ' (shop: ' + SHOP_NAME + ', voice API: ' + (sttProvider || 'browser only — key not set') + ')');
-});
+if (require.main === module) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log('Bolo Bill listening on http://localhost:' + PORT + ' (shop: ' + SHOP_NAME + ', voice API: ' + (sttProvider || 'browser only — key not set') + ')');
+  });
+}
+
+module.exports = app;

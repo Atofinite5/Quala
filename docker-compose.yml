@@ -33,3 +33,11 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+
+  cloudflare-tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://bolo-bill:3000
+    depends_on:
+      bolo-bill:
+        condition: service_healthy
+    restart: unless-stopped
