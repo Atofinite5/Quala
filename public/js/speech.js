@@ -9,6 +9,7 @@
     this.recognition = null;
     this.listening = false;
     this.wantListening = false;
+    this._restartTimer = 0;
     this.lang = this.opts.lang || 'hi-IN';
     this.onInterim = this.opts.onInterim || function () {};
     this.onFinal = this.opts.onFinal || function () {};
@@ -30,6 +31,7 @@
     rec.maxAlternatives = 1;
     var self = this;
     rec.onresult = function (ev) {
+      if (!self.wantListening) return;
       var interim = '', finalText = '', confidence = null;
       for (var i = ev.resultIndex; i < ev.results.length; i++) {
         var res = ev.results[i];
@@ -45,11 +47,16 @@
     };
     rec.onerror = function (ev) {
       var err = (ev && ev.error) || 'unknown';
+      if (!self.wantListening && err === 'aborted') {
+        self.listening = false;
+        self.onState(false);
+        return;
+      }
       if (err === 'not-allowed' || err === 'service-not-allowed') {
         self.wantListening = false; self.listening = false;
         self.onError('mic-denied');
-      } else if (err === 'no-speech') {
-        // harmless: keep listening
+      } else if (err === 'no-speech' || err === 'aborted') {
+        // harmless when intentional abort or silence
       } else if (err === 'audio-capture') {
         self.onError('no-mic');
       } else if (err === 'network') {
@@ -62,9 +69,14 @@
     rec.onend = function () {
       self.listening = false;
       self.onState(false);
-      // Auto-restart while the user still wants to listen.
+      // Auto-restart only while the user still wants to listen.
       if (self.wantListening) {
-        setTimeout(function () { try { self._startRaw(); } catch (e) { /* mic may be gone */ } }, 250);
+        clearTimeout(self._restartTimer);
+        self._restartTimer = setTimeout(function () {
+          self._restartTimer = 0;
+          if (!self.wantListening) return;
+          try { self._startRaw(); } catch (e) { /* mic may be gone */ }
+        }, 250);
       }
     };
     return rec;
@@ -80,15 +92,26 @@
 
   SpeechEngine.prototype.start = function () {
     if (!SpeechEngine.isSupported()) { this.onError('unsupported'); return false; }
+    if (this._restartTimer) { clearTimeout(this._restartTimer); this._restartTimer = 0; }
+    if (this.listening) return true;
     this.wantListening = true;
     try { this._startRaw(); return true; }
-    catch (e) { this.onError('start-failed'); return false; }
+    catch (e) { this.wantListening = false; this.onError('start-failed'); return false; }
   };
 
   SpeechEngine.prototype.stop = function () {
     this.wantListening = false;
     this.listening = false;
-    try { if (this.recognition) this.recognition.stop(); } catch (e) {}
+    if (this._restartTimer) { clearTimeout(this._restartTimer); this._restartTimer = 0; }
+    if (this.recognition) {
+      try {
+        if (typeof this.recognition.abort === 'function') this.recognition.abort();
+        else this.recognition.stop();
+      } catch (e) {
+        try { this.recognition.stop(); } catch (e2) {}
+      }
+    }
+    this.onInterim('');
     this.onState(false);
   };
 
@@ -144,10 +167,13 @@
   function ServerSpeechEngine(opts) {
     this.opts = opts || {};
     this.listening = false;
+    this.starting = false;
+    this._session = 0;
     this.lang = this.opts.lang || 'hi-IN';
     this.model = this.opts.model || 'whisper-large-v3-turbo';
     this.stream = null;
     this.audioCtx = null;
+    this.source = null;
     this.processor = null;
     this.analyser = null;
     this.pcmChunks = [];
@@ -185,11 +211,21 @@
 
   ServerSpeechEngine.prototype.start = function () {
     if (!ServerSpeechEngine.isSupported()) { this.onError('unsupported'); return false; }
-    if (this.listening) return true;
+    if (this.listening || this.starting) return true;
+    this.starting = true;
+    var sess = ++this._session;
     var self = this;
+    self.onInterim('Mic chalu ho raha hai…');
     navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     }).then(function (stream) {
+      self.starting = false;
+      if (sess !== self._session) {
+        stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+        self.onInterim('');
+        self.onState(false);
+        return;
+      }
       self.stream = stream;
       var AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
@@ -202,12 +238,13 @@
         var processor = ctx.createScriptProcessor(4096, 1, 1);
         var nativeRate = ctx.sampleRate;
         self.audioCtx = ctx;
+        self.source = source;
         self.nativeRate = nativeRate;
         self.analyser = analyser;
         self.processor = processor;
         self.pcmChunks = [];
         processor.onaudioprocess = function (ev) {
-          if (!self.listening) return;
+          if (!self.listening || sess !== self._session) return;
           var input = ev.inputBuffer.getChannelData(0);
           self.pcmChunks.push(new Float32Array(input));
         };
@@ -235,6 +272,9 @@
       self.onInterim('Record ho raha hai… stop karne ke liye dubara dabaiye');
       self.onState(true);
     }).catch(function (err) {
+      self.starting = false;
+      if (sess !== self._session) return;
+      self.onInterim('');
       var name = err && err.name;
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') self.onError('mic-denied');
       else if (name === 'NotFoundError') self.onError('no-mic');
@@ -247,8 +287,12 @@
 
   ServerSpeechEngine.prototype.stop = function () {
     var wasListening = this.listening;
+    var wasStarting = this.starting;
+    ++this._session;
+    this.starting = false;
     this.listening = false;
     this.onAnalyser(null);
+    this.onInterim('');
     if (this.audioCtx) {
       var chunks = this.pcmChunks.slice();
       this.pcmChunks = [];
@@ -272,17 +316,30 @@
       }
       return;
     }
-    try { if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop(); } catch (e) { this._cleanupStream(); }
+    if (this.recorder && this.recorder.state !== 'inactive') {
+      if (!wasListening) {
+        try { this.recorder.onstop = null; this.recorder.stop(); } catch (e) {}
+        this._cleanupStream();
+      } else {
+        try { this.recorder.stop(); } catch (e) { this._cleanupStream(); }
+      }
+    } else if (wasStarting || this.stream) {
+      this._cleanupStream();
+    }
     this.onState(false);
   };
 
   ServerSpeechEngine.prototype._cleanupStream = function () {
+    if (this.processor) this.processor.onaudioprocess = null;
+    try { if (this.source) this.source.disconnect(); } catch (e) {}
     try { if (this.processor) this.processor.disconnect(); } catch (e) {}
     try { if (this.analyser) this.analyser.disconnect(); } catch (e) {}
     try { if (this.audioCtx && this.audioCtx.state !== 'closed') this.audioCtx.close(); } catch (e) {}
+    this.source = null;
     this.processor = null;
     this.analyser = null;
     this.audioCtx = null;
+    this.recorder = null;
     if (this.stream) {
       this.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
       this.stream = null;

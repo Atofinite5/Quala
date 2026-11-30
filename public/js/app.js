@@ -1501,17 +1501,24 @@
     }
   }
 
+  function stopAllEngines() {
+    if (engine) engine.stop();
+    if (serverEngine) serverEngine.stop();
+    state.listening = false;
+    updateMicBtn();
+  }
+
   function initSpeech() {
     drawIdleWaveform();
     if (window.BoloSpeech && window.BoloSpeech.ServerSpeechEngine && window.BoloSpeech.ServerSpeechEngine.isSupported()) {
       serverEngine = new window.BoloSpeech.ServerSpeechEngine({
         lang: state.lang,
         model: state.sttModel,
-        onInterim: setInterim,
-        onFinal: function (t, conf) { handleUtterance(t, conf); },
-        onError: micError,
-        onState: function (listening) { state.listening = listening; updateMicBtn(); },
-        onAnalyser: setWaveformAnalyser,
+        onInterim: function (t) { if (state.useServerStt) setInterim(t); },
+        onFinal: function (t, conf) { if (state.useServerStt) handleUtterance(t, conf); },
+        onError: function (code) { if (state.useServerStt) micError(code); },
+        onState: function (listening) { if (state.useServerStt) { state.listening = listening; updateMicBtn(); } },
+        onAnalyser: function (a) { setWaveformAnalyser(state.useServerStt ? a : null); },
       });
     }
     if (!window.BoloSpeech || !window.BoloSpeech.SpeechEngine.isSupported()) {
@@ -1522,10 +1529,10 @@
     }
     engine = new window.BoloSpeech.SpeechEngine({
       lang: state.lang,
-      onInterim: setInterim,
-      onFinal: function (t, conf) { handleUtterance(t, conf); },
-      onError: micError,
-      onState: function (listening) { state.listening = listening; updateMicBtn(); },
+      onInterim: function (t) { if (!state.useServerStt) setInterim(t); },
+      onFinal: function (t, conf) { if (!state.useServerStt) handleUtterance(t, conf); },
+      onError: function (code) { if (!state.useServerStt) micError(code); },
+      onState: function (listening) { if (!state.useServerStt) { state.listening = listening; updateMicBtn(); } },
     });
     if (!window.navigator.onLine) {
       $('banner').textContent = 'Offline lag rahe hain — browser voice ko internet chahiye. Demo phrases kaam karenge.';
@@ -1553,6 +1560,7 @@
         $('stt-badge').textContent = 'Offline';
         $('stt-mode').textContent = 'Browser STT';
       } else {
+        if (engine) engine.stop();
         state.useServerStt = !!serverEngine;
         $('stt-badge').textContent = state.sttProvider === 'groq-whisper'
           ? 'Groq Whisper + AI'
@@ -1572,8 +1580,7 @@
 
     $('stt-toggle').addEventListener('click', function () {
       if (!state.serverStt || !serverEngine) return;
-      var cur = activeEngine();
-      if (cur && state.listening) cur.stop();
+      stopAllEngines();
       state.useServerStt = !state.useServerStt;
       updateSttControls();
     });
@@ -1584,10 +1591,21 @@
     });
 
     // Mic button + Space push-to-talk.
+    var spaceRecording = false;
     $('mic-btn').addEventListener('click', function () {
       var eng = activeEngine();
       if (!eng) return;
-      if (state.listening) eng.stop(); else { $('banner').classList.add('hidden'); eng.start(); }
+      spaceRecording = false;
+      var isRec = state.listening || eng.listening || eng.starting || eng.wantListening;
+      if (isRec) {
+        stopAllEngines();
+      } else {
+        if (engine && eng !== engine) engine.stop();
+        if (serverEngine && eng !== serverEngine) serverEngine.stop();
+        $('banner').classList.add('hidden');
+        eng.start();
+      }
+      $('mic-btn').blur();
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && anyModalOpen()) { closeAllModals(); return; }
@@ -1596,7 +1614,13 @@
         e.preventDefault();
         if (e.repeat) return;
         var eng = activeEngine();
-        if (eng && !state.listening) eng.start();
+        if (eng && !(state.listening || eng.listening || eng.starting || eng.wantListening)) {
+          if (engine && eng !== engine) engine.stop();
+          if (serverEngine && eng !== serverEngine) serverEngine.stop();
+          spaceRecording = true;
+          $('banner').classList.add('hidden');
+          eng.start();
+        }
       }
       if (state.pendingAmbiguity && ['1', '2', '3'].includes(e.key)) {
         resolveAmbiguity(parseInt(e.key, 10) - 1);
@@ -1606,8 +1630,17 @@
     document.addEventListener('keyup', function (e) {
       if (anyModalOpen()) return;
       if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
-        var eng = activeEngine();
-        if (eng && state.listening) eng.stop();
+        e.preventDefault();
+        if (spaceRecording) {
+          spaceRecording = false;
+          stopAllEngines();
+        }
+      }
+    });
+    window.addEventListener('blur', function () {
+      if (spaceRecording) {
+        spaceRecording = false;
+        stopAllEngines();
       }
     });
 

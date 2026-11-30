@@ -100,3 +100,85 @@ test('slack: getStatus returns clean OAuth status object', () => {
   assert.equal(typeof st.connected, 'boolean');
   assert.ok(String(st.redirectUri).endsWith('/api/auth/slack/callback'));
 });
+
+test('speech: SpeechEngine.stop aborts immediately and drops late results after stop', () => {
+  const finals = [];
+  const interims = [];
+  let aborted = 0;
+  let stopped = 0;
+  let starts = 0;
+  let recInstance = null;
+
+  const prevWindow = global.window;
+  global.window = {
+    SpeechRecognition: function FakeSpeechRecognition() {
+      recInstance = this;
+      this.start = () => { starts += 1; };
+      this.stop = () => { stopped += 1; };
+      this.abort = () => { aborted += 1; };
+    },
+  };
+  try {
+    const eng = new S.SpeechEngine({
+      onFinal: (t) => finals.push(t),
+      onInterim: (t) => interims.push(t),
+    });
+    assert.equal(eng.start(), true);
+    assert.equal(starts, 1);
+    eng.stop();
+    assert.equal(aborted, 1);
+    assert.equal(stopped, 0);
+    assert.equal(eng.wantListening, false);
+    assert.equal(eng.listening, false);
+
+    // Late Chrome onresult / onend after stop() must NOT transcribe or restart.
+    recInstance.onresult({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'late speech after stop', confidence: 0.9 } }],
+    });
+    recInstance.onend();
+    assert.deepEqual(finals, []);
+    assert.deepEqual(interims, ['']);
+  } finally {
+    global.window = prevWindow;
+  }
+});
+
+test('speech: ServerSpeechEngine.stop cancels pending getUserMedia and stops tracks on resolve', async () => {
+  let resolveStream;
+  let trackStopped = 0;
+  let stateUpdates = [];
+  const prevWindow = global.window;
+  const navDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+  global.window = { AudioContext: function () {} };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getUserMedia: () => new Promise((res) => { resolveStream = res; }),
+      },
+    },
+  });
+  try {
+    const eng = new S.ServerSpeechEngine({
+      onState: (v) => stateUpdates.push(v),
+    });
+    assert.equal(eng.start(), true);
+    assert.equal(eng.starting, true);
+    eng.stop();
+    assert.equal(eng.starting, false);
+    assert.equal(eng.listening, false);
+
+    resolveStream({
+      getTracks: () => [{ stop: () => { trackStopped += 1; } }],
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(trackStopped, 1);
+    assert.equal(eng.listening, false);
+    assert.equal(stateUpdates.includes(true), false);
+  } finally {
+    global.window = prevWindow;
+    if (navDesc) Object.defineProperty(globalThis, 'navigator', navDesc);
+  }
+});
