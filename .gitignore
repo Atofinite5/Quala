@@ -1,0 +1,8 @@
+node_modules/
+.env
+data/bills.json
+data/catalogue.override.json
+data/google-tokens.json
+data/slack-tokens.json
+*.log
+.DS_Store

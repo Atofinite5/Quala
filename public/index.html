@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quala — Voice Billing &amp; Sheet Counter</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand-group">
+    <div class="brand-mark" aria-hidden="true">Q</div>
+    <div class="brand">Quala</div>
+  </div>
+</header>
+
+<div id="banner" class="banner hidden" role="alert"></div>
+<p id="notice" class="notice" aria-live="polite"></p>
+
+<main class="layout">
+  <!-- LEFT: Dashboard + Live Excel Sheet -->
+  <section class="bill-panel" aria-label="Dashboard and Live Excel Sheet">
+    <div class="dash-kpis">
+      <div class="dash-kpi">
+        <span class="kpi-kicker">LIVE TOTAL</span>
+        <strong id="grand-total" class="mono-num">₹0.00</strong>
+      </div>
+      <div class="dash-kpi">
+        <span class="kpi-kicker">SHEET ROWS</span>
+        <strong id="line-count" class="mono-num">0 rows</strong>
+      </div>
+      <div class="dash-kpi">
+        <span class="kpi-kicker">TODAY'S SALES</span>
+        <strong id="dash-today-sales" class="mono-num">0 bills • ₹0.00</strong>
+      </div>
+    </div>
+
+    <span id="subtotal" class="hidden">₹0.00</span>
+    <span id="gst" class="hidden">₹0.00</span>
+
+    <div class="panel-head">
+      <div class="panel-title-wrap">
+        <h2 id="sheet-title">Bill Sheet</h2>
+        <span id="shop-name" class="shop-tag">Bolo Bill Store</span>
+      </div>
+      <div class="panel-actions">
+        <button id="sheet-reset-fmt-btn" class="btn small" title="Reset sheet formatting">Reset Format</button>
+        <button id="sheet-xlsx-btn" class="btn small" title="Download .xlsx">Export .xlsx</button>
+        <button id="clear-bill-btn" class="btn ghost small hidden" title="Clear sheet">Clear</button>
+      </div>
+    </div>
+
+    <div class="formula-bar" aria-label="Excel formula bar">
+      <span id="cell-ref" class="cell-ref">A1</span>
+      <span class="fx-mark">fx</span>
+      <input id="formula-input" type="text" readonly value="Select a cell or speak a sheet command">
+    </div>
+
+    <div class="table-wrap excel-wrap">
+      <table id="bill-grid" class="bill-table excel-grid">
+        <thead id="grid-col-head"></thead>
+        <tbody id="bill-body"></tbody>
+      </table>
+      <div id="empty-bill" class="empty-bill">
+        <p class="empty-title">Empty Bill Sheet</p>
+        <p class="empty-sub">Speak or type items like <strong>“tuvar ki daal 2 kilo”</strong>, or edit format with <strong>“Discount column add karo”</strong>.</p>
+      </div>
+    </div>
+
+    <div class="sheet-footer-row">
+      <button id="low-stock" class="low-stock-btn hidden" type="button"></button>
+    </div>
+
+    <button id="settle-btn" class="btn primary big settle-cta" disabled>Generate Bill &amp; UPI QR (Ctrl+Enter)</button>
+
+    <div class="manual">
+      <label for="search">Search item or run command</label>
+      <div class="manual-row">
+        <input id="search" type="text" placeholder="Type item or command (e.g. tuvar ki daal 2 kilo, header blue karo)…" autocomplete="off">
+        <button id="add-manual-btn" class="btn primary">Add</button>
+      </div>
+      <div id="suggest" class="suggest"></div>
+    </div>
+
+    <div class="quick-bar-wrap">
+      <div class="quick-head">
+        <span class="quick-title">QUICK ADD</span>
+      </div>
+      <div id="quick-items" class="quick-items"></div>
+    </div>
+  </section>
+
+  <!-- RIGHT: Single Swades-style Mic Recorder + Rohan -->
+  <section class="voice-panel" aria-label="Voice control">
+    <div class="agent-header">
+      <div class="agent-id">
+        <div class="agent-avatar" aria-hidden="true">R</div>
+        <div>
+          <div class="agent-name">Rohan <span class="agent-role" id="stt-badge">Offline</span></div>
+          <div id="mic-state" class="mic-state">Ready</div>
+        </div>
+      </div>
+      <span id="stt-mode" class="hidden"></span>
+    </div>
+
+    <div class="recorder-stage">
+      <div class="waveform-box">
+        <canvas id="waveform" class="waveform" width="400" height="80" aria-hidden="true"></canvas>
+      </div>
+
+      <div id="rec-timer" class="rec-timer mono-num">00:00.0</div>
+
+      <div class="recorder-actions">
+        <button id="mic-btn" class="mic-btn" aria-label="Record or stop mic">
+          <span class="mic-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" x2="12" y1="19" y2="22"/>
+            </svg>
+          </span>
+          <span class="mic-label">Record</span>
+        </button>
+      </div>
+
+      <p class="hint">Hold <kbd>Space</kbd> or tap Record</p>
+    </div>
+
+    <div class="voice-controls-bar" aria-label="Voice controls">
+      <button id="stt-toggle" class="btn small hidden">Whisper: Off</button>
+      <select id="stt-model" class="select small hidden" aria-label="Whisper model"></select>
+      <button id="lang-toggle" class="btn small">hi-IN</button>
+      <button id="mute-btn" class="btn small">Awaaz On</button>
+    </div>
+
+    <div class="transcript-box">
+      <div id="interim-wrap" class="bubble-group hidden">
+        <span class="bubble-label">LISTENING</span>
+        <p id="interim" class="interim"></p>
+      </div>
+      <div class="bubble">
+        <span class="bubble-label">YOU</span>
+        <p id="last-heard" class="last-heard">—</p>
+      </div>
+      <div class="bubble rohan">
+        <span class="bubble-label">ROHAN</span>
+        <p id="reply" class="reply">Namaste! Main Rohan hoon. Item ya sheet command boliye.</p>
+      </div>
+      <div id="voice-history-wrap" class="history-wrap hidden">
+        <span class="bubble-label">RECENT</span>
+        <ul id="voice-history" class="voice-history"></ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- DOWNSIDE: MCP & OAuth Integrations + Counter Tools -->
+<section class="integrations-section" aria-label="Integrations and MCP connectors">
+  <div class="section-head">
+    <h3>MCP &amp; OAuth Integrations</h3>
+    <div class="tools-bar">
+      <button id="catalogue-btn" class="btn small">Stock &amp; Import</button>
+      <button id="import-btn" class="btn small">Import .csv/.xlsx</button>
+      <input id="import-file" type="file" accept=".csv,.xlsx,.xls" class="hidden">
+      <button id="sales-link" class="btn small">Sales Log</button>
+      <button id="settings-btn" class="btn small">Store Settings</button>
+    </div>
+  </div>
+
+  <div class="mcp-grid">
+    <!-- 1. Google Sheets MCP -->
+    <div class="mcp-card">
+      <div class="mcp-card-head">
+        <div class="mcp-title-row">
+          <span class="mcp-badge">GS</span>
+          <div>
+            <div class="mcp-name">Google Sheets</div>
+            <div class="mcp-sub">OAuth 2.0 • Live Formula Sync</div>
+          </div>
+        </div>
+        <span class="oauth-dot" id="gsheet-dot" aria-hidden="true"></span>
+      </div>
+      <p id="gsheet-status-text" class="mcp-status">Not connected</p>
+      <div class="mcp-actions">
+        <button id="gsheet-auth-btn" class="btn small primary">Connect</button>
+        <button id="gsheet-sync-btn" class="btn small primary hidden">Sync Sheet</button>
+        <a id="gsheet-open-link" class="btn small hidden" href="#" target="_blank" rel="noopener">Open</a>
+        <button id="gsheet-setup-btn" class="btn small hidden">Settings</button>
+      </div>
+    </div>
+
+    <!-- 2. Slack MCP -->
+    <div class="mcp-card">
+      <div class="mcp-card-head">
+        <div class="mcp-title-row">
+          <span class="mcp-badge">SL</span>
+          <div>
+            <div class="mcp-name">Slack</div>
+            <div class="mcp-sub">OAuth 2.0 / Webhook • Bill Summary</div>
+          </div>
+        </div>
+        <span class="oauth-dot" id="slack-dot" aria-hidden="true"></span>
+      </div>
+      <p id="slack-status-text" class="mcp-status">Not connected</p>
+      <div class="mcp-actions">
+        <button id="slack-auth-btn" class="btn small primary">Connect</button>
+        <button id="slack-send-btn" class="btn small primary hidden">Post Summary</button>
+        <button id="slack-setup-btn" class="btn small hidden">Settings</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Settle / UPI QR modal -->
+<div id="settle-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="UPI payment">
+  <div class="modal-card settle-card">
+    <div class="modal-head">
+      <div>
+        <span class="modal-kicker">PAYMENT COLLECTION</span>
+        <h2>Kul Total: <span id="settle-total" class="mono-num">₹0.00</span></h2>
+      </div>
+      <button id="close-settle-btn" class="icon-close" aria-label="Close payment modal">✕</button>
+    </div>
+    <div class="qr-frame">
+      <img id="qr-img" src="" alt="UPI QR code" width="260" height="260">
+    </div>
+    <div class="upi-box">
+      <code id="settle-upi"></code>
+      <button id="copy-upi-btn" class="btn small">Copy</button>
+    </div>
+    <div class="modal-actions">
+      <button id="pay-cash-btn" class="btn primary big">Cash mila</button>
+      <button id="pay-upi-btn" class="btn big">UPI mila</button>
+    </div>
+  </div>
+</div>
+
+<!-- Receipt modal (58mm/80mm print CSS) -->
+<div id="receipt-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Receipt">
+  <div class="modal-card receipt" id="receipt">
+    <div class="receipt-head">
+      <h2 id="rcpt-shop">Bolo Bill Store</h2>
+      <p id="rcpt-id"></p>
+      <p id="rcpt-date"></p>
+      <p id="rcpt-method" class="rcpt-method-pill"></p>
+    </div>
+    <hr class="dashed">
+    <table class="receipt-table"><tbody id="rcpt-body"></tbody></table>
+    <hr class="dashed">
+    <div class="receipt-summary">
+      <div class="rcpt-row"><span>Subtotal</span><span id="rcpt-subtotal">₹0.00</span></div>
+      <div class="rcpt-row"><span>GST</span><span id="rcpt-gst">₹0.00</span></div>
+      <p class="receipt-total"><span>KUL</span><span id="rcpt-total">₹0.00</span></p>
+    </div>
+    <p class="rcpt-thanks">Shukriya! Dobara aaiye.</p>
+    <div class="modal-actions no-print">
+      <button id="print-btn" class="btn primary">Print</button>
+      <button id="new-bill-btn" class="btn">Next Customer</button>
+      <button id="close-receipt-btn" class="btn">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Sales log modal -->
+<div id="sales-view" class="modal hidden" role="dialog" aria-modal="true" aria-label="Sales log">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h2>Aaj ki Sales</h2>
+      <button id="close-sales-btn" class="icon-close" aria-label="Close sales log">✕</button>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Bills Today</span>
+        <strong id="sales-count">0 bills</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Total Revenue</span>
+        <strong id="sales-total" class="mono-num">₹0.00</strong>
+      </div>
+      <div class="kpi-card wide-kpi">
+        <span class="kpi-label">Top Items</span>
+        <strong id="sales-top">—</strong>
+      </div>
+    </div>
+    <ul id="sales-list" class="sales-list"></ul>
+    <div class="modal-actions">
+      <button id="export-csv-btn" class="btn">CSV Download</button>
+      <button id="export-xlsx-btn" class="btn primary">Excel (.xlsx) Download</button>
+      <button id="refresh-sales-btn" class="btn">Refresh</button>
+    </div>
+  </div>
+</div>
+
+<!-- Catalogue / Stock modal -->
+<div id="catalogue-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Catalogue and stock">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h2>Dukaan Stock (<span id="cat-count">0</span> items)</h2>
+      <button id="close-catalogue-btn" class="icon-close" aria-label="Close catalogue">✕</button>
+    </div>
+    <div class="cat-toolbar">
+      <input id="cat-filter" type="text" placeholder="Search stock…" autocomplete="off">
+      <button id="import-btn-modal" class="btn small">Import .csv / .xlsx</button>
+    </div>
+    <div class="cat-table-wrap">
+      <table class="cat-table">
+        <thead><tr><th>Item</th><th>Unit</th><th class="num">Rate</th><th class="num">GST</th><th class="num">Stock</th><th></th></tr></thead>
+        <tbody id="cat-body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Google Sheets OAuth & Link modal -->
+<div id="gsheet-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Google Sheets OAuth">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <div>
+        <span class="modal-kicker">GOOGLE OAUTH 2.0</span>
+        <h2>Google Sheets MCP</h2>
+      </div>
+      <button id="close-gsheet-btn" class="icon-close" aria-label="Close Google Sheets settings">✕</button>
+    </div>
+    <p id="gsheet-modal-status" class="gsheet-banner">Checking Google OAuth status…</p>
+    <p class="muted" style="text-align:left;margin:8px 0 12px;">Redirect URI: <code id="gsheet-redirect-uri">http://localhost:3000/api/auth/google/callback</code></p>
+    <label>Google Client ID <input id="gsheet-client-id" type="text" placeholder="123456-abc.apps.googleusercontent.com"></label>
+    <label>Google Client Secret <input id="gsheet-client-secret" type="password" placeholder="GOCSPX-..."></label>
+    <div class="modal-actions">
+      <button id="gsheet-save-auth-btn" class="btn primary">Save OAuth &amp; Authorize</button>
+      <button id="gsheet-disconnect-btn" class="btn hidden">Disconnect</button>
+    </div>
+    <hr class="dashed" style="margin:18px 0;">
+    <label>Link Existing Google Sheet (URL or ID)
+      <input id="gsheet-url-input" type="text" placeholder="https://docs.google.com/spreadsheets/d/.../edit">
+    </label>
+    <div class="modal-actions">
+      <button id="gsheet-link-btn" class="btn">Link Sheet</button>
+    </div>
+  </div>
+</div>
+
+<!-- Slack OAuth & Webhook modal -->
+<div id="slack-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Slack OAuth">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <div>
+        <span class="modal-kicker">SLACK OAUTH 2.0 / WEBHOOK</span>
+        <h2>Slack MCP</h2>
+      </div>
+      <button id="close-slack-btn" class="icon-close" aria-label="Close Slack settings">✕</button>
+    </div>
+    <p id="slack-modal-status" class="gsheet-banner">Checking Slack status…</p>
+    <p class="muted" style="text-align:left;margin:8px 0 12px;">Redirect URI: <code id="slack-redirect-uri">http://localhost:3000/api/auth/slack/callback</code></p>
+    <label>Slack Client ID <input id="slack-client-id" type="text" placeholder="1234567890.1234567890"></label>
+    <label>Slack Client Secret <input id="slack-client-secret" type="password" placeholder="..."></label>
+    <div class="modal-actions">
+      <button id="slack-save-auth-btn" class="btn primary">Save OAuth &amp; Authorize</button>
+      <button id="slack-disconnect-btn" class="btn hidden">Disconnect</button>
+    </div>
+    <hr class="dashed" style="margin:18px 0;">
+    <label>Or Quick Incoming Webhook URL
+      <input id="slack-webhook-input" type="text" placeholder="https://hooks.slack.com/services/...">
+    </label>
+    <div class="modal-actions">
+      <button id="slack-save-webhook-btn" class="btn">Save Webhook</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings modal -->
+<div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Store Settings</h2>
+      <button id="close-settings-btn" class="icon-close" aria-label="Close settings">✕</button>
+    </div>
+    <label>Shop name <input id="shop-name-input" type="text"></label>
+    <label>UPI ID (VPA) <input id="upi-input" type="text" placeholder="bolobill@upi"></label>
+    <p class="muted">Saved locally in browser. Server defaults come from .env.</p>
+    <div class="modal-actions">
+      <button id="save-settings-btn" class="btn primary">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="/vendor/xlsx.full.min.js"></script>
+<script src="/js/matcher.js"></script>
+<script src="/js/parser.js"></script>
+<script src="/js/billing.js"></script>
+<script src="/js/upi.js"></script>
+<script src="/js/tts.js"></script>
+<script src="/js/speech.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>
